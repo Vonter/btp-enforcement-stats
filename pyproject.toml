@@ -1,0 +1,14 @@
+[project]
+name = "btp-enforcement-stats"
+version = "0.1.0"
+description = "Tidy datasets from Bengaluru Traffic Police enforcement statistics dashboards"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "beautifulsoup4>=4.12.0",
+    "polars>=1.0.0",
+    "requests>=2.31.0",
+]
+
+[tool.uv]
+package = false
