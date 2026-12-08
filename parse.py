@@ -14,6 +14,10 @@ import polars as pl
 RAW = Path("raw/powerbi")
 DATA = Path("data")
 ALL = "All"
+GEOGRAPHY_LOOKUP_ALIASES = {
+    "Halasur Gate": "Halasuru Gate",
+    "Sanjay Nagara": "Kodigehalli",
+}
 DASHBOARD_ORDER = {
     "violation_challans": 0,
     "field_traffic_violations": 1,
@@ -164,7 +168,7 @@ def parse_dashboard(dashboard: str, slug: str) -> list[dict[str, Any]]:
     for response in responses(path):
         for source in decode(response):
             station = clean(source.get("traffic_police_station"))
-            lookup_station = "Halasuru Gate" if station == "Halasur Gate" else station
+            lookup_station = GEOGRAPHY_LOOKUP_ALIASES.get(station, station)
             division, sub_division = places.get(lookup_station, (None, None))
             method = clean(source.get("enforcement_method"))
             if dashboard == "contact_vs_contactless" and method:

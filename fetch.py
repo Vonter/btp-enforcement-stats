@@ -10,6 +10,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -22,6 +23,7 @@ RAW = Path("raw")
 TIMEOUT = 120
 RETRIES = 3
 ROW_LIMIT = 1_000_000
+PERIOD_COLUMN = "Date"
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -37,8 +39,6 @@ class Dashboard:
     fact: str
     fields: tuple[tuple[str, str, str], ...]
     measure: str
-    period_entity: str
-    period_fields: tuple[str, str]
     geography: bool
 
 
@@ -53,8 +53,6 @@ DASHBOARDS = {
             ("Total Summary violation", "Measure", "violation_count"),
         ),
         "Total Summary violation",
-        "Date2",
-        ("Year", "Month"),
         True,
     ),
     "field-traffic-violations": Dashboard(
@@ -67,8 +65,6 @@ DASHBOARDS = {
             ("FTVR VILOATION", "Measure", "violation_count"),
         ),
         "FTVR VILOATION",
-        "FTVR2023",
-        ("Year", "Month Name"),
         True,
     ),
     "contact-vs-contactless": Dashboard(
@@ -81,8 +77,6 @@ DASHBOARDS = {
             ("Total Summary violation", "Measure", "violation_count"),
         ),
         "Total Summary violation",
-        "Date2",
-        ("Year", "Month"),
         False,
     ),
 }
@@ -206,27 +200,19 @@ def selector(
     }
 
 
-def literal(value: Any) -> str:
-    return f"'{str(value).replace(chr(39), chr(39) * 2)}'"
+def datetime_literal(epoch_ms: int) -> str:
+    moment = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
+    return f"datetime'{moment.strftime('%Y-%m-%dT%H:%M:%S')}'"
 
 
-def semantic_query(
-    dashboard: Dashboard,
-    period: tuple[Any, Any] | None = None,
-) -> dict:
+def semantic_query(dashboard: Dashboard, period: int | None = None) -> dict:
     sources = [{"Name": "f", "Entity": dashboard.fact, "Type": 0}]
-    period_source = "f"
-    if period and dashboard.period_entity != dashboard.fact:
-        period_source = "p"
-        sources.append(
-            {"Name": period_source, "Entity": dashboard.period_entity, "Type": 0}
-        )
     selects = [
         selector("f", dashboard.fact, prop, kind, alias)
         for prop, kind, alias in dashboard.fields
     ]
     query: dict[str, Any] = {"Version": 2, "From": sources, "Select": selects}
-    if period:
+    if period is not None:
         query["Where"] = [
             {
                 "Condition": {
@@ -234,17 +220,12 @@ def semantic_query(
                         "Expressions": [
                             {
                                 "Column": {
-                                    "Expression": {
-                                        "SourceRef": {"Source": period_source}
-                                    },
-                                    "Property": prop,
+                                    "Expression": {"SourceRef": {"Source": "f"}},
+                                    "Property": PERIOD_COLUMN,
                                 }
                             }
-                            for prop in dashboard.period_fields
                         ],
-                        "Values": [
-                            [{"Literal": {"Value": literal(value)}} for value in period]
-                        ],
+                        "Values": [[{"Literal": {"Value": datetime_literal(period)}}]],
                     }
                 }
             }
@@ -253,25 +234,18 @@ def semantic_query(
 
 
 def period_query(dashboard: Dashboard) -> dict:
-    same_entity = dashboard.period_entity == dashboard.fact
-    sources = [{"Name": "p", "Entity": dashboard.period_entity, "Type": 0}]
-    if not same_entity:
-        sources.append({"Name": "f", "Entity": dashboard.fact, "Type": 0})
-    measure_source = "p" if same_entity else "f"
     selects = [
-        selector("p", dashboard.period_entity, prop, "Column", alias)
-        for prop, alias in zip(dashboard.period_fields, ("year", "month_name"))
+        selector("f", dashboard.fact, PERIOD_COLUMN, "Column", "period"),
+        selector("f", dashboard.fact, dashboard.measure, "Measure", "violation_count"),
     ]
-    selects.append(
-        selector(
-            measure_source,
-            dashboard.fact,
-            dashboard.measure,
-            "Measure",
-            "violation_count",
-        )
+    return data_shape(
+        {
+            "Version": 2,
+            "From": [{"Name": "f", "Entity": dashboard.fact, "Type": 0}],
+            "Select": selects,
+        },
+        len(selects),
     )
-    return data_shape({"Version": 2, "From": sources, "Select": selects}, len(selects))
 
 
 def data_shape(query: dict, count: int) -> dict:
@@ -438,17 +412,19 @@ def fetch_data(
         if has_continuation(periods_response):
             raise RuntimeError(f"{dashboard.slug}: period query was truncated")
         expected = {
-            (row["year"], row["month_name"]): row["violation_count"]
+            row["period"]: row["violation_count"]
             for row in decode(periods_response)
             if row.get("violation_count")
         }
+        if None in expected or len(expected) == 0:
+            raise RuntimeError(f"{dashboard.slug}: invalid period list")
         periods = sorted(expected)
         logger.info(
             "%s exceeds 30,000 rows; fetching %s monthly partitions",
             dashboard.slug,
             len(periods),
         )
-        results: dict[tuple[Any, Any], dict] = {}
+        results: dict[int, dict] = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
                 pool.submit(

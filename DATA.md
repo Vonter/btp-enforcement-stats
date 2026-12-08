@@ -47,8 +47,12 @@ with contactless challans.
 ## Cleaning and ordering
 
 Power BI epoch dates are decoded as UTC calendar dates. Whitespace is
-normalized, the `Halasur Gate`/`Halasuru Gate` lookup spelling variant is
-reconciled for geography, and missing values remain null. Rows are sorted by
+normalized, and missing values remain null. Station names are kept as
+published in the fact data, but two station names that differ from the
+geography lookup table are reconciled when assigning division and
+sub-division: the `Halasur Gate`/`Halasuru Gate` spelling variant, and
+`Sanjay Nagara`, which BTP renamed from `Kodigehalli` across the full history
+while the lookup table still lists the old name. Rows are sorted by
 month in reverse chronological order, then by dashboard, geography, offence,
 and enforcement method.
 Dashboard-specific files omit inapplicable columns.
@@ -68,6 +72,8 @@ BTP reports one `-4` value for footpath parking at Vijayanagara in October
 therefore match the dashboards.
 
 The fetcher first requests each complete fact query. If Power BI returns a
-continuation token, it discovers all populated dashboard months and refetches
-the query month by month. Every response and partition is rejected if it
+continuation token, it discovers all populated months from the fact table's
+own `Date` column and refetches the query month by month. (The report's
+`Date2` calendar table can lag behind the fact data, so it is not used for
+partitioning.) Every response and partition is rejected if it
 remains truncated.

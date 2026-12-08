@@ -5,9 +5,9 @@ authors:
   given-names: "Vivek"
   orcid: https://orcid.org/0009-0003-2627-7788
 title: "BTP Enforcement Statistics"
-version: 2026.07.23
+version: 2026.12.08
 url: "https://github.com/Vonter/btp-enforcement-stats"
-date-released: 2026-07-23
+date-released: 2026-12-08
 preferred-citation:
   url: "https://github.com/Vonter/btp-enforcement-stats"
   type: data
